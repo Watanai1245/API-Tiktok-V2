@@ -1,10 +1,11 @@
 import re
 import requests
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from flask import request, jsonify
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 TWEET_RE = re.compile(r"(?:x|twitter)\.com/(?:#!/)?([^/?#]+)/status(?:es)?/(\d+)", re.I)
+THAI_TZ = timezone(timedelta(hours=7))  # post dates are shown as Thai local dates
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 
 
@@ -15,16 +16,19 @@ def parse_tweet_url(value):
 
 
 def fmt_date(dt):
-    return dt.astimezone(timezone.utc).strftime("%d/%m/%Y")
+    return dt.astimezone(THAI_TZ).strftime("%d/%m/%Y")
 
 
 def fetch_tweet(username, tweet_id):
-    """Free sources: fxtwitter (full stats), fallback to Twitter syndication CDN."""
+    """Free sources: fxtwitter (full stats), fallback to Twitter syndication CDN.
+    Returns None only when the post is really missing; raises when the sources are down."""
+    missing = False
     try:
         r = requests.get(
             f"https://api.fxtwitter.com/{username}/status/{tweet_id}",
             headers=HEADERS, timeout=10,
         )
+        missing = r.status_code == 404
         if r.status_code == 200:
             t = r.json().get("tweet")
             if t:
@@ -51,7 +55,9 @@ def fetch_tweet(username, tweet_id):
         params={"id": tweet_id, "token": "a"}, headers=HEADERS, timeout=10,
     )
     if r.status_code != 200:
-        return None
+        if missing:
+            return None
+        raise RuntimeError("X source unavailable")
     t = r.json()
     created = datetime.strptime(t["created_at"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
     return {

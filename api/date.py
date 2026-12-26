@@ -1,9 +1,9 @@
 import re
 import json
 import requests
-from datetime import datetime, timezone
+from datetime import datetime
 from flask import request, jsonify
-from api.video import resolve_short_url, extract_video_id
+from api.video import SHORT_LINK_RE, THAI_TZ, extract_video_id, resolve_short_url
 
 
 def date_route():
@@ -13,7 +13,7 @@ def date_route():
         return jsonify({"success": False, "error": "url is required"}), 400
 
     try:
-        if "vt.tiktok.com" in value:
+        if SHORT_LINK_RE.match(value):
             value = resolve_short_url(value)
 
         video_id = extract_video_id(value)
@@ -22,6 +22,7 @@ def date_route():
             return jsonify({"success": False, "error": "Invalid video URL"}), 400
 
         video_url = f"https://www.tiktok.com/video/{video_id}" if value.isdigit() else value
+        video_url = video_url.replace("/photo/", "/video/")  # photo posts open under /video/ too
 
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
@@ -45,7 +46,9 @@ def date_route():
 
         data = json.loads(match.group(1))
         item = data["__DEFAULT_SCOPE__"]["webapp.video-detail"]["itemInfo"]["itemStruct"]
-        posted_at = datetime.fromtimestamp(int(item["createTime"]), tz=timezone.utc).strftime("%d/%m/%Y")
+        if int(item["createTime"]) <= 0:  # restricted posts report 0, which would show as 01/01/1970
+            return jsonify({"success": False, "error": "Post date not available"}), 500
+        posted_at = datetime.fromtimestamp(int(item["createTime"]), tz=THAI_TZ).strftime("%d/%m/%Y")
 
         return jsonify({
             "success": True,

@@ -1,16 +1,20 @@
 import re
 import json
 import requests
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from bs4 import BeautifulSoup
 from flask import request, jsonify
 
+
+# Post dates are shown as Thai local dates (posts made 00:00-06:59 Thai time are still "yesterday" in UTC)
+THAI_TZ = timezone(timedelta(hours=7))
+SHORT_LINK_RE = re.compile(r"^https?://(?:v[mt]\.tiktok\.com/|(?:www\.)?tiktok\.com/t/)", re.I)
 
 def extract_video_id(value):
     if value.isdigit():
         return value
 
-    match = re.search(r"/video/(\d+)", value)
+    match = re.search(r"/(?:video|photo)/(\d+)", value)
     return match.group(1) if match else None
 
 def resolve_short_url(url):
@@ -28,7 +32,7 @@ def get_video_stats():
         return jsonify({"success": False, "error": "url is required"}), 400
 
     try:
-        if "vt.tiktok.com" in value:
+        if SHORT_LINK_RE.match(value):
             value = resolve_short_url(value)
 
         video_id = extract_video_id(value)
@@ -37,6 +41,7 @@ def get_video_stats():
             return jsonify({"success": False, "error": "Invalid video URL"}), 400
 
         video_url = f"https://www.tiktok.com/video/{video_id}" if value.isdigit() else value
+        video_url = video_url.replace("/photo/", "/video/")  # photo posts open under /video/ too
 
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
@@ -60,7 +65,7 @@ def get_video_stats():
         item = data["__DEFAULT_SCOPE__"]["webapp.video-detail"]["itemInfo"]["itemStruct"]
         stats = item["stats"]
 
-        posted_at = datetime.fromtimestamp(int(item["createTime"]), tz=timezone.utc).strftime("%d/%m/%Y")
+        posted_at = datetime.fromtimestamp(int(item["createTime"]), tz=THAI_TZ).strftime("%d/%m/%Y")
 
         like = stats["diggCount"]
         comment = stats["commentCount"]
